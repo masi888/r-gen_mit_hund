@@ -1,0 +1,421 @@
+// README – Quick Deploy
+// ----------------------
+// 🟩 QUICKSTART (ohne Programmieren)
+// 1) Erstelle gratis Accounts: GitHub.com ("Ordner in der Cloud") und Vercel.com ("Hosting").
+// 2) Lege auf GitHub ein neues leeres Repository an (Name z. B. ruegen-mit-hund).
+// 3) Erzeuge in GitHub die unten genannten Dateien/Ordner und kopiere den Code hier aus der Canvas 1:1 hinein.
+//    (Tipp: In GitHub auf "Add file" → "Create new file" klicken, Dateinamen eingeben, Code einfügen, "Commit".)
+// 4) Verbinde Vercel mit deinem GitHub-Konto → "New Project" → wähle dein Repo → "Deploy".
+// 5) Fertig. Deine Seite ist live und sofort über eine Vercel-URL erreichbar.
+//
+// (Optional) Stündliche Updates aktivieren: In Vercel → Project → Settings → Cron Jobs → URL /api/refresh → Schedule: Hourly.
+//
+// Was ist was? Mini-Glossar:
+// - GitHub = Speicherort für deine Projektdateien.
+// - Vercel = Hoster, der das Projekt automatisch baut und online stellt.
+// - .env = Datei für geheime Schlüssel (erst später nötig, wenn echte Hotel-APIs dran sind).
+// - Cron = eine automatische Uhr, die z. B. stündlich Daten aktualisiert.
+//
+// Wenn du möchtest, kann ich dir auch ein ZIP-Paket erzeugen, das du nur noch in ein Repo hochladen musst.
+// Sag einfach Bescheid – ich baue dir dann die Ordnerstruktur automatisch zusammen.
+// ----------------------
+// Ziel: Eine einfach bedienbare, schlanke Website, die hundefreundliche Unterkünfte auf Rügen zeigt,
+// sortiert nach „bester Gesamtpreis“. Erstmal mit Mock-Daten (stündlich aktualisierbar),
+// später einfach auf Hotel-APIs (Google Hotel Ads / trivago / Expedia Rapid / Hotelbeds) umsteckbar.
+//
+// Was du bekommst:
+// 1) Eine Next.js-App (App Router) mit Tailwind, modernem UI und Filterleiste.
+// 2) Mock-API-Endpunkt (/api/listings) + Ranking-Logik (Endpreisberechnung, Direktpreis-Badge).
+// 3) Cron-Job-Skizze (Vercel Cron) für stündliche Refreshes (erst Mock → später echte Provider).
+// 4) Platzhalter für Provider-Integrationen (Adapter-Pattern) – du musst nur API-Keys eintragen.
+//
+// Deployment in 10–15 Minuten:
+// - GitHub-Repo erstellen → Code reinkopieren → mit Vercel verknüpfen → Deploy.
+// - ENV-Variablen (Provider-Keys) kannst du später ergänzen.
+// - Vercel Cron aktivieren (Settings → Cron Jobs) für HOURLY Refresh (optional im MVP).
+//
+// ----------------------
+// package.json (als Referenz)
+// ----------------------
+// {
+//   "name": "ruegen-mit-hund",
+//   "private": true,
+//   "scripts": {
+//     "dev": "next dev",
+//     "build": "next build",
+//     "start": "next start",
+//     "lint": "next lint"
+//   },
+//   "dependencies": {
+//     "next": "14.2.5",
+//     "react": "18.2.0",
+//     "react-dom": "18.2.0",
+//     "zod": "3.23.8",
+//     "date-fns": "3.6.0"
+//   },
+//   "devDependencies": {
+//     "autoprefixer": "10.4.17",
+//     "postcss": "8.4.38",
+//     "tailwindcss": "3.4.4",
+//     "typescript": "5.5.3",
+//     "eslint": "8.57.0"
+//   }
+// }
+//
+// ----------------------
+// tailwind.config.js
+// ----------------------
+// module.exports = {
+//   content: [
+//     "./app/**/*.{js,ts,jsx,tsx}",
+//     "./components/**/*.{js,ts,jsx,tsx}"
+//   ],
+//   theme: { extend: {} },
+//   plugins: []
+// }
+//
+// ----------------------
+// app/globals.css (Ausschnitt)
+// ----------------------
+// @tailwind base;
+// @tailwind components;
+// @tailwind utilities;
+//
+// :root { color-scheme: dark; }
+// body { @apply bg-neutral-950 text-neutral-100; }
+//
+// ----------------------
+// app/layout.tsx – Basislayout
+// ----------------------
+import "./globals.css";
+import React from "react";
+
+export const metadata = {
+  title: "Rügen mit Hund – Bester Direktpreis",
+  description: "Hundefreundliche Unterkünfte auf Rügen. Finde den besten Direktpreis ohne OTA-Gebühren.",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="de">
+      <body className="min-h-screen">
+        <header className="sticky top-0 z-40 backdrop-blur bg-neutral-900/70 border-b border-neutral-800">
+          <div className="mx-auto max-w-6xl px-4 py-4 flex items-center justify-between">
+            <div className="text-xl font-semibold">🐾 Rügen mit Hund</div>
+            <nav className="text-sm opacity-80">Bester Direktpreis · Stündlich aktualisiert*</nav>
+          </div>
+        </header>
+        <main className="mx-auto max-w-6xl px-4 py-8">{children}</main>
+        <footer className="mx-auto max-w-6xl px-4 py-10 text-sm text-neutral-400">
+          <p>*Im MVP mit Mock-Daten. Live-Feeds via Google Hotel Ads / trivago / Expedia/Hotelbeds möglich.</p>
+          <p className="mt-2">Impressum · Datenschutz · Affiliate-Hinweis</p>
+        </footer>
+      </body>
+    </html>
+  );
+}
+
+// ----------------------
+// app/page.tsx – Startseite mit Filter & Listing
+// ----------------------
+import React from "react";
+import { ListingCard } from "../components/ListingCard";
+import { FilterBar } from "../components/FilterBar";
+import { fetchListings } from "../lib/data";
+import { rankListings } from "../lib/ranking";
+
+export default async function Page({ searchParams }: { searchParams?: Record<string, string> }) {
+  const params = {
+    maxPrice: searchParams?.maxPrice ? Number(searchParams.maxPrice) : undefined,
+    minRating: searchParams?.minRating ? Number(searchParams.minRating) : 4.0,
+    district: searchParams?.district ?? "",
+    dogs: searchParams?.dogs ? Number(searchParams.dogs) : 1,
+  };
+
+  const raw = await fetchListings(); // Mock → später echte Provider
+  const ranked = rankListings(raw, params);
+
+  return (
+    <div className="space-y-6">
+      <FilterBar />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        {ranked.map((item) => (
+          <ListingCard key={`${item.id}-${item.source}`} item={item} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ----------------------
+// components/FilterBar.tsx – einfache Filterleiste (Client Component)
+// ----------------------
+"use client";
+import React from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+
+export function FilterBar() {
+  const router = useRouter();
+  const sp = useSearchParams();
+  const [maxPrice, setMaxPrice] = React.useState(sp.get("maxPrice") || "");
+  const [minRating, setMinRating] = React.useState(sp.get("minRating") || "4.0");
+  const [district, setDistrict] = React.useState(sp.get("district") || "");
+  const [dogs, setDogs] = React.useState(sp.get("dogs") || "1");
+
+  const apply = () => {
+    const params = new URLSearchParams({});
+    if (maxPrice) params.set("maxPrice", maxPrice);
+    if (minRating) params.set("minRating", minRating);
+    if (district) params.set("district", district);
+    if (dogs) params.set("dogs", dogs);
+    router.push("/?" + params.toString());
+  };
+
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-5 gap-3 bg-neutral-900/60 p-4 border border-neutral-800 rounded-2xl">
+      <input className="px-3 py-2 rounded-xl bg-neutral-800 border border-neutral-700" placeholder="Max Preis / Nacht (€)" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} />
+      <input className="px-3 py-2 rounded-xl bg-neutral-800 border border-neutral-700" placeholder="Mindestbewertung (z.B. 4.2)" value={minRating} onChange={(e) => setMinRating(e.target.value)} />
+      <input className="px-3 py-2 rounded-xl bg-neutral-800 border border-neutral-700" placeholder="Ort/Ortsteil (z.B. Binz)" value={district} onChange={(e) => setDistrict(e.target.value)} />
+      <input className="px-3 py-2 rounded-xl bg-neutral-800 border border-neutral-700" placeholder="Anzahl Hunde" value={dogs} onChange={(e) => setDogs(e.target.value)} />
+      <button onClick={apply} className="px-4 py-2 rounded-2xl border border-neutral-700 bg-neutral-100 text-neutral-900 font-medium">Filtern</button>
+    </div>
+  );
+}
+
+// ----------------------
+// components/ListingCard.tsx – Unterkunftskarte
+// ----------------------
+import React from "react";
+import { type RankedListing } from "../lib/types";
+
+export function ListingCard({ item }: { item: RankedListing }) {
+  return (
+    <div className="rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-900/60">
+      <div className="aspect-[4/3] bg-neutral-800" style={{backgroundImage: `url(${item.image || "/placeholder.jpg"})`, backgroundSize: "cover", backgroundPosition: "center"}} />
+      <div className="p-4 space-y-2">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-base leading-tight">{item.name}</h3>
+          {item.isDirectCheapest && (
+            <span className="text-xs px-2 py-1 rounded-full bg-emerald-500 text-emerald-950 font-semibold">Direkt am günstigsten</span>
+          )}
+        </div>
+        <p className="text-sm text-neutral-300 line-clamp-2">{item.location} · {item.dogsAllowed ? `Hunde erlaubt (${item.maxDogs ?? 1})` : "Haustiere auf Anfrage"}</p>
+        <div className="flex items-center justify-between pt-2">
+          <div className="text-lg font-bold">{item.totalPricePerNight.toFixed(2)} € <span className="text-xs text-neutral-400">/Nacht</span></div>
+          <div className="text-sm text-neutral-300">⭐ {item.rating?.toFixed(1) ?? "–"}</div>
+        </div>
+        <a href={item.deepLink} target="_blank" className="block text-center mt-3 px-4 py-2 rounded-xl border border-neutral-700 hover:bg-neutral-800 transition">Zum Angebot</a>
+      </div>
+    </div>
+  );
+}
+
+// ----------------------
+// lib/types.ts – Typen
+// ----------------------
+export type Provider = "direct" | "expedia" | "hotelbeds" | "trivago" | "google" | "booking";
+
+export interface ListingRaw {
+  id: string;
+  source: Provider;
+  name: string;
+  location: string;
+  coords?: { lat: number; lng: number };
+  dogsAllowed: boolean;
+  maxDogs?: number;
+  rating?: number; // 0–5
+  basePricePerNight: number; // Netto-Preis
+  cleaningFee?: number; // optional fix
+  serviceFeePct?: number; // prozentual (z. B. 12)
+  taxesPct?: number; // z. B. 7
+  image?: string;
+  deepLink: string; // Affiliate / Direct URL
+  isDirect?: boolean; // Markierung für Hotel-Webseite
+}
+
+export interface RankedListing extends ListingRaw {
+  totalPricePerNight: number;
+  isDirectCheapest?: boolean;
+}
+
+export interface RankParams {
+  maxPrice?: number;
+  minRating?: number;
+  district?: string;
+  dogs?: number;
+}
+
+// ----------------------
+// lib/data.ts – Mock-Daten + (später) Provider-Adapter
+// ----------------------
+import { type ListingRaw } from "./types";
+
+const MOCK: ListingRaw[] = [
+  {
+    id: "villa-binz-101",
+    source: "direct",
+    name: "Villa Strandblick Binz",
+    location: "Binz, Rügen",
+    coords: { lat: 54.4007, lng: 13.611 },
+    dogsAllowed: true,
+    maxDogs: 2,
+    rating: 4.6,
+    basePricePerNight: 89,
+    cleaningFee: 20,
+    serviceFeePct: 0,
+    taxesPct: 7,
+    image: "https://images.unsplash.com/photo-1505691938895-1758d7feb511?q=80&w=1200&auto=format&fit=crop",
+    deepLink: "https://hotel-website.example/booking?v=binz101",
+    isDirect: true,
+  },
+  {
+    id: "hotel-prora-202",
+    source: "expedia",
+    name: "Seaside Hotel Prora",
+    location: "Prora, Rügen",
+    dogsAllowed: true,
+    maxDogs: 1,
+    rating: 4.4,
+    basePricePerNight: 95,
+    serviceFeePct: 10,
+    taxesPct: 7,
+    image: "https://images.unsplash.com/photo-1496417263034-38ec4f0b665a?q=80&w=1200&auto=format&fit=crop",
+    deepLink: "https://www.expedia.com/affiliate?offer=prora202",
+  },
+  {
+    id: "fewo-sellin-303",
+    source: "hotelbeds",
+    name: "Ferienwohnung DünenNest",
+    location: "Sellin, Rügen",
+    dogsAllowed: true,
+    maxDogs: 2,
+    rating: 4.8,
+    basePricePerNight: 79,
+    cleaningFee: 35,
+    taxesPct: 7,
+    image: "https://images.unsplash.com/photo-1455587734955-081b22074882?q=80&w=1200&auto=format&fit=crop",
+    deepLink: "https://www.hotelbeds.com/affiliate?offer=sellin303",
+  },
+  {
+    id: "haus-arkona-404",
+    source: "trivago",
+    name: "Haus Arkona",
+    location: "Göhren, Rügen",
+    dogsAllowed: true,
+    rating: 4.1,
+    basePricePerNight: 69,
+    serviceFeePct: 8,
+    taxesPct: 7,
+    image: "https://images.unsplash.com/photo-1507086182424-c219a2c5b9f3?q=80&w=1200&auto=format&fit=crop",
+    deepLink: "https://www.trivago.de/redirect?arkona404",
+  }
+];
+
+export async function fetchListings(): Promise<ListingRaw[]> {
+  // MVP: Mock zurückgeben. Später:
+  // const direct = await providerDirect.fetch({ region: "ruegen", petFriendly: true })
+  // const expedia = await providerExpedia.fetch(...)
+  // const hotelbeds = await providerHotelbeds.fetch(...)
+  // return normalize([...direct, ...expedia, ...hotelbeds])
+  return MOCK;
+}
+
+// ----------------------
+// lib/ranking.ts – Gesamtpreis, Filter & Ranking
+// ----------------------
+import { type ListingRaw, type RankedListing, type RankParams } from "./types";
+
+export function calcTotal(l: ListingRaw): number {
+  const base = l.basePricePerNight ?? 0;
+  const cleaning = l.cleaningFee ?? 0;
+  const servicePct = l.serviceFeePct ? (base * l.serviceFeePct) / 100 : 0;
+  const taxesPct = l.taxesPct ? (base * l.taxesPct) / 100 : 0;
+  return base + cleaning + servicePct + taxesPct;
+}
+
+export function rankListings(list: ListingRaw[], params: RankParams): RankedListing[] {
+  // 1) enrich
+  const enriched: RankedListing[] = list.map((l) => ({ ...l, totalPricePerNight: calcTotal(l) }));
+
+  // 2) per Objekt das günstigste Angebot markieren (direkt günstiger?) – im MVP: innerhalb gleicher ID + isDirect
+  const grouped = new Map<string, RankedListing[]>();
+  for (const item of enriched) {
+    const arr = grouped.get(item.id) ?? [];
+    arr.push(item);
+    grouped.set(item.id, arr);
+  }
+  for (const [, arr] of grouped.entries()) {
+    arr.sort((a, b) => a.totalPricePerNight - b.totalPricePerNight);
+    const cheapest = arr[0];
+    if (cheapest.isDirect) cheapest.isDirectCheapest = true;
+  }
+
+  // 3) Filter anwenden
+  let out = enriched.filter((l) => l.dogsAllowed);
+  if (params.maxPrice) out = out.filter((l) => l.totalPricePerNight <= params.maxPrice!);
+  if (params.minRating) out = out.filter((l) => (l.rating ?? 0) >= params.minRating!);
+  if (params.district) out = out.filter((l) => l.location.toLowerCase().includes(params.district!.toLowerCase()));
+
+  // 4) Ranking: günstigster Gesamtpreis zuerst, mit leichter Bevorzugung für Direktpreise
+  out.sort((a, b) => {
+    const priceDiff = a.totalPricePerNight - b.totalPricePerNight;
+    if (Math.abs(priceDiff) < 0.01) {
+      if (a.isDirect && !b.isDirect) return -1;
+      if (!a.isDirect && b.isDirect) return 1;
+    }
+    return priceDiff;
+  });
+
+  return out;
+}
+
+// ----------------------
+// app/api/refresh/route.ts – Cron-Hook (stündlich)
+// ----------------------
+// MVP: Platzhalter für stündliche Updates. In Vercel Cron z. B. auf /api/refresh zeigen.
+// Hier würdest du echte Provider abfragen und in KV/DB cachen.
+import { NextResponse } from "next/server";
+export async function GET() {
+  // TODO: provider.fetch() → normalize → cache.set("ruegen-dog", json)
+  return NextResponse.json({ ok: true, refreshedAt: new Date().toISOString() });
+}
+
+// ----------------------
+// ENV (.env.example)
+// ----------------------
+// NEXT_PUBLIC_SITE_NAME="Rügen mit Hund"
+// PROVIDER_EXPEDIA_KEY="..."
+// PROVIDER_HOTELBEDS_KEY="..."
+// PROVIDER_TRIVAGO_TOKEN="..."
+// PROVIDER_GOOGLE_HOTEL_PARTNER_ID="..."
+
+// ----------------------
+// Hinweise zu echten Provider-Integrationen (Adapter)
+// ----------------------
+// lib/providers/expedia.ts
+// export async function fetchExpedia(params) { /* Rapid API call + mapping → ListingRaw[] */ }
+// lib/providers/hotelbeds.ts
+// export async function fetchHotelbeds(params) { /* APItude shopping → ListingRaw[] */ }
+// lib/providers/googleHotel.ts
+// export async function fetchGoogleDirect(params) { /* via Connectivity-Partner; Direct Rates → ListingRaw[] */ }
+//
+// Jeder Adapter gibt ListingRaw[] zurück → lib/data.ts vereinigt & normalisiert → lib/ranking.ts rendert.
+
+// ----------------------
+// Recht & DSGVO (MVP-Checkliste)
+// ----------------------
+// - Impressum & Datenschutzerklärung (DE Pflicht).
+// - Kennzeichnung von Affiliate-Links.
+// - Bildquellen/Hotelbilder: im MVP mit Platzhaltern arbeiten; echte Bilder nur mit Lizenz/aus API.
+// - Caching-Regeln der Provider einhalten (TTL, Rate Limits, Cache-Control).
+
+// ----------------------
+// Optional: Stripe-Monetarisierung
+// ----------------------
+// Du kannst (optional) ein „Pro“-Feature einbauen: z. B. „Preis-Alerts per E-Mail für Wunschtermine“.
+// Dafür Stripe Checkout integrieren (Credits/Monat). Im MVP weglassen – Fokus auf Nutzen & SEO.
+
+// ----------------------
+// Das war’s fürs MVP. Du kannst diese Datei als Ausgang nehmen, das Repo erzeugen und deployen.
+// Wenn du möchtest, erweitere ich als Nächstes um echte Provider-Adapter und eine kleine KV/DB (Upstash Redis oder Supabase)
+// + eine Karte (Leaflet) für die Standorte.
